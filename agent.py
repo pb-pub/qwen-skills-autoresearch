@@ -157,10 +157,13 @@ def collect_all_quality_markers() -> list[str]:
 def run_qwen_mutation(prompt: str, timeout: int = 180) -> None:
     """Run qwen to mutate skill/SKILL.md in root directory."""
     qwen_bin = shutil.which("qwen") or "qwen"
-    cmd = [qwen_bin, "--yolo", "--output-format", "stream-json", prompt]
+    # Pass prompt via stdin to avoid shell argument length limits (Windows ~32K chars).
+    # The bare --yolo flag puts qwen in non-interactive edit mode.
+    cmd = [qwen_bin, "--yolo", "--output-format", "stream-json"]
     try:
         result = subprocess.run(
             cmd,
+            input=prompt,
             cwd=str(ROOT),
             capture_output=True,
             text=True,
@@ -208,7 +211,10 @@ Current skill text:
 
 Epoch: {epoch}
 {hints_section}
-Keep the `name:` frontmatter field unchanged. Overwrite skill/SKILL.md with the improved version."""
+IMPORTANT: You MUST use your file-write tool to overwrite skill/SKILL.md with the improved version.
+Keep the `name:` frontmatter field unchanged. Do not just describe changes — actually write the file.
+YAML FRONTMATTER RULE: if the frontmatter contains a `description:` field with colons in its value, \
+use a YAML block scalar (e.g. `description: >-\\n  ...`) to avoid parse errors."""
 
 
 # ---------------------------------------------------------------------------
@@ -263,6 +269,10 @@ def _run_evolution() -> None:
     best_pr = pr
     best_aq = aq
     best_skill_text = SKILL_FILE.read_text(encoding="utf-8")
+
+    # Backup the baseline skill so it can always be recovered
+    baseline_backup = OUT_DIR / "backups" / "skill_epoch_0_baseline.md"
+    baseline_backup.write_text(best_skill_text, encoding="utf-8")
 
     evolution = [{"epoch": 0, "pass_rate": pr, "avg_quality": aq, "combined": cs, "action": "baseline"}]
     append_evolution(evolution)
@@ -324,6 +334,10 @@ def _run_evolution() -> None:
             write_status(True, epoch, patience_counter, best_score, best_pr, best_aq, elapsed, action)
             continue
 
+        # --- Back up every mutation attempt immediately (before evaluation) ---
+        attempt_backup = OUT_DIR / "backups" / f"skill_epoch_{epoch}_attempt.md"
+        attempt_backup.write_text(new_skill_text, encoding="utf-8")
+
         # --- Evaluate new skill ---
         result = run_tests(skill_name)
         new_pr = result["pass_rate"]
@@ -334,22 +348,22 @@ def _run_evolution() -> None:
         print(f"  Best so far: {best_score:.3f}")
 
         if new_cs > best_score:
-            # Improvement — backup and keep
-            backup_path = OUT_DIR / "backups" / f"skill_epoch_{epoch}.md"
-            backup_path.write_text(new_skill_text, encoding="utf-8")
+            # Improvement — rename attempt backup to reflect outcome
+            improved_backup = OUT_DIR / "backups" / f"skill_epoch_{epoch}_improved.md"
+            attempt_backup.rename(improved_backup)
             best_score = new_cs
             best_pr = new_pr
             best_aq = new_aq
             best_skill_text = new_skill_text
             patience_counter = 0
             action = "improved"
-            print(f"  IMPROVED → backed up to {backup_path.name}")
+            print(f"  IMPROVED → backed up to {improved_backup.name}")
         else:
-            # No improvement — restore
+            # No improvement — restore skill; keep attempt backup for inspection
             SKILL_FILE.write_text(prev_skill_text, encoding="utf-8")
             patience_counter += 1
             action = "reverted"
-            print(f"  No improvement — skill reverted (patience={patience_counter})")
+            print(f"  No improvement — skill reverted (patience={patience_counter}), attempt saved to {attempt_backup.name}")
 
         evolution.append({
             "epoch": epoch,

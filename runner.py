@@ -37,7 +37,10 @@ def read_skill_name() -> str:
     if text.startswith("---"):
         parts = text.split("---", 2)
         if len(parts) >= 3:
-            front = yaml.safe_load(parts[1])
+            try:
+                front = yaml.safe_load(parts[1])
+            except yaml.YAMLError as exc:
+                raise ValueError(f"Invalid YAML frontmatter in skill/SKILL.md: {exc}") from exc
             if front and "name" in front:
                 return front["name"]
     raise ValueError("Could not read 'name' from skill/SKILL.md frontmatter")
@@ -60,37 +63,15 @@ def snapshot_files(directory: Path, exclude: tuple[str, ...] = ()) -> set:
     return result
 
 
-def detect_trigger(stdout: str) -> bool:
+def detect_trigger(new_files: set) -> bool:
     """
-    Detect whether qwen used a skill tool during the run.
+    Detect whether the skill fired by checking whether qwen created new files.
 
-    Strategy:
-    1. Parse NDJSON lines; look for tool_use events where name contains "skill".
-    2. Fallback: check if "tool_use" and "skill" appear on the same line.
+    Qwen auto-loads skills from .qwen/skills/ into its context without emitting
+    any observable tool_use event. The only reliable signal that the skill was
+    invoked (and acted on) is that new source files appeared in the project.
     """
-    for line in stdout.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        # Try JSON parse
-        try:
-            obj = json.loads(line)
-            # Stream-JSON events have type / name fields
-            event_type = obj.get("type", "")
-            if event_type == "tool_use":
-                name = obj.get("name", "")
-                if "skill" in name.lower():
-                    return True
-            # Some formats nest inside content blocks
-            for block in obj.get("content", []):
-                if isinstance(block, dict):
-                    if block.get("type") == "tool_use" and "skill" in block.get("name", "").lower():
-                        return True
-        except (json.JSONDecodeError, TypeError):
-            # Fallback: substring match
-            if "tool_use" in line and "skill" in line:
-                return True
-    return False
+    return len(new_files) > 0
 
 
 def run_qwen(prompt: str, cwd: Path, timeout: int = 180) -> tuple[str, bool]:
@@ -205,8 +186,16 @@ def run_tests(
         debug_log.write_text(stdout, encoding="utf-8", errors="replace")
         print(f"  raw output → out/debug/{debug_log.name}")
 
+        # --- Detect new files (used for both trigger detection and quality scoring) ---
+        after_files = snapshot_files(PROJECT_DIR, exclude=(".git", ".qwen"))
+        new_files = after_files - before_files
+        if new_files:
+            print(f"  new files: {sorted(new_files)}")
+        else:
+            print("  no new files created")
+
         # --- Detect trigger ---
-        trigger_detected = detect_trigger(stdout)
+        trigger_detected = detect_trigger(new_files)
         trigger_score = 1 if (trigger_detected == expected_trigger) else 0
         passed = trigger_score == 1
 
@@ -218,13 +207,6 @@ def run_tests(
         markers_missing = []
 
         if quality_markers and expected_trigger:
-            after_files = snapshot_files(PROJECT_DIR, exclude=(".git", ".qwen"))
-            new_files = after_files - before_files
-
-            if new_files:
-                print(f"  new files: {sorted(new_files)}")
-            else:
-                print("  no new files created")
 
             # Gather text of new files
             new_content = ""

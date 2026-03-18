@@ -18,15 +18,15 @@ python agent.py
 │       for each tests/*.prompt (sorted):
 │         1. git reset --hard HEAD       (clean sandbox)
 │         2. install skill/SKILL.md      → project/.qwen/skills/<name>/
-│         3. qwen --yolo <prompt>        (cwd = project/)
-│         4. parse stream-json output    → trigger_score (0 or 1)
-│         5. scan new files in src/      → quality_score (0.0–1.0)
+│         3. qwen --yolo (prompt via stdin)  (cwd = project/)
+│         4. detect new files in src/    → trigger_score (0 or 1)
+│         5. scan new files for markers  → quality_score (0.0–1.0)
 │       → out/latest.json
 │
 └─ loop (max 10 epochs, patience=3, budget=600s)
     mutate: qwen edits skill/SKILL.md based on failure summary
     if file changed → re-run runner.py
-      improved  → keep, backup to out/backups/, patience=0
+      improved  → keep, rename backup to skill_epoch_N_improved.md, patience=0
       no change → restore, patience++
     → out/evolution.json, out/status.json  (dashboard polls these)
     → shuts down dashboard on exit
@@ -128,7 +128,9 @@ The `tests/` directory contains 10 ready-to-use test cases for the `creating-qt-
 | `out/latest.json` | Per-test results from the most recent runner run |
 | `out/evolution.json` | Score history across all epochs |
 | `out/status.json` | Current agent state (epoch, patience, scores, elapsed) |
-| `out/backups/skill_epoch_N.md` | Skill snapshot saved whenever score improves |
+| `out/backups/skill_epoch_0_baseline.md` | Skill at start of run |
+| `out/backups/skill_epoch_N_attempt.md` | Every mutation attempt (saved before evaluation) |
+| `out/backups/skill_epoch_N_improved.md` | Renamed from `_attempt` when score improved |
 
 ---
 
