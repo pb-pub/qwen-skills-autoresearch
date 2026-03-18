@@ -8,29 +8,94 @@ Inspired by [karpathy/autoresearch](https://github.com/karpathy/autoresearch): t
 
 ## How it works
 
+```mermaid
+flowchart TD
+    A[Start agent.py] --> B[Launch dashboard]
+    B --> C[Epoch 0: Baseline]
+    C --> D[Run all tests]
+    D --> E[Save baseline skill]
+    E --> F[Loop: mutate & evaluate]
+    F --> G{Score improved?}
+    G -->|Yes| H[Keep & rename backup]
+    G -->|No| I[Restore & patience++]
+    H --> J{Stop conditions met?}
+    I --> J
+    J -->|No| F
+    J -->|Yes| K[End]
 ```
-python agent.py
-│
-├─ starts dashboard on http://localhost:8000 and opens it in your browser
-│
-├─ epoch 0 (baseline)
-│   └─ runner.py
-│       for each tests/*.prompt (sorted):
-│         1. git reset --hard HEAD       (clean sandbox)
-│         2. install skill/SKILL.md      → project/.qwen/skills/<name>/
-│         3. qwen --yolo (prompt via stdin)  (cwd = project/)
-│         4. detect new files in src/    → trigger_score (0 or 1)
-│         5. scan new files for markers  → quality_score (0.0–1.0)
-│       → out/latest.json
-│
-└─ loop (max 10 epochs, patience=3, budget=600s)
-    mutate: qwen edits skill/SKILL.md based on failure summary
-    if file changed → re-run runner.py
-      improved  → keep, rename backup to skill_epoch_N_improved.md, patience=0
-      no change → restore, patience++
-    → out/evolution.json, out/status.json  (dashboard polls these)
-    → shuts down dashboard on exit
-```
+
+---
+
+## Detailed flow
+
+### 1. Initialization (`python agent.py`)
+
+- Launches FastAPI dashboard at `http://localhost:8000`
+- Opens browser automatically
+- Prepares output directories (`out/`, `out/backups/`, `out/debug/`)
+
+### 2. Epoch 0: Baseline evaluation
+
+The agent runs `runner.py` to establish a baseline score:
+
+1. **Clean sandbox**: `git reset --hard HEAD && git clean -fd`
+2. **Install skill**: Copies `skill/SKILL.md` to `project/.qwen/skills/<name>/`
+3. **Execute test**: Feeds test prompt via stdin to `qwen --yolo` in `project/` directory
+4. **Detect trigger**: Checks if new files appeared in `src/` → `trigger_score` (0 or 1)
+5. **Quality check**: Scans new files for declared `quality_markers` → `quality_score` (0.0–1.0)
+6. **Store results**: Writes `out/latest.json`, backs up skill as `out/backups/skill_epoch_0_baseline.md`
+
+**Pass rate** = fraction of tests where `trigger_detected == expected_trigger`  
+**Average quality** = mean marker coverage for positive tests  
+**Combined score** = `0.7 × pass_rate + 0.3 × avg_quality`
+
+### 3. Epoch N: Evolution loop
+
+For each epoch (1, 2, 3...), up to `MAX_EPOCHS` (default 10):
+
+1. **Build failure summary**: Reads `out/latest.json`, extracts failed tests and missing markers
+2. **Save attempt backup**: Archives current skill as `out/backups/skill_epoch_N_attempt.md`
+3. **Mutation prompt**: Sends failure summary + hints to Qwen Code, asks for skill improvements
+4. **Check change**: Compares new skill against attempt backup
+   - **No change**: Restore skill, `patience++`, continue
+   - **Changed**: Proceed to evaluation
+
+5. **Re-run tests**: Execute `runner.py` with mutated skill
+6. **Compare scores**: 
+   - **Improved** (combined strictly higher): Rename backup to `skill_epoch_N_improved.md`, `patience = 0`
+   - **Not improved**: Restore previous skill, `patience++`
+
+7. **Update history**: Append `{epoch, pass_rate, avg_quality, combined, action}` to `out/evolution.json`
+8. **Update status**: Write current state to `out/status.json` (polled by dashboard every 2s)
+
+### 4. Stop conditions
+
+Loop terminates when **any** condition is met:
+
+| Condition | Description |
+|-----------|-------------|
+| `patience >= 3` | 3 consecutive epochs without improvement |
+| `elapsed >= budget` | Time exceeded (default 600s / 10min) |
+| `epoch > MAX_EPOCHS` | Maximum epochs reached (default 10) |
+| `best_score == 1.0` | Perfect pass_rate AND avg_quality achieved |
+
+### 5. Shutdown
+
+- Stops dashboard server
+- Writes final `out/status.json` with `running: false`
+- Dashboard displays DONE status
+
+### Output artifacts
+
+| File | Purpose |
+|------|---------|
+| `out/latest.json` | Per-test results from last runner run |
+| `out/evolution.json` | Score history: `[{epoch, pass_rate, avg_quality, combined, action}, ...]` |
+| `out/status.json` | Agent state: `{running, epoch, patience, best_score, elapsed, budget}` |
+| `out/backups/skill_epoch_0_baseline.md` | Original skill at start |
+| `out/backups/skill_epoch_N_attempt.md` | Every mutation attempt (before evaluation) |
+| `out/backups/skill_epoch_N_improved.md` | Skills that actually improved (renamed from `_attempt`) |
+| `out/debug/<test>.log` | Raw qwen stdout/stderr for debugging |
 
 ---
 
@@ -104,21 +169,7 @@ python runner.py
 
 ## Included tests
 
-The `tests/` directory contains 10 ready-to-use test cases for the `creating-qt-classes` skill (`skill/SKILL.md`):
-
-| File | Trigger | What it covers |
-|---|---|---|
-| `01_create_interface.prompt` | ✅ | Interface with pure virtual method (`IFoo : QObject`) |
-| `02_create_concrete_with_signals.prompt` | ✅ | Concrete class with dependency injection, `Q_PROPERTY`, `signals:` |
-| `03_create_simple_concrete.prompt` | ✅ | Simple concrete class (no signals, no `Q_OBJECT`) |
-| `04_create_mock.prompt` | ✅ | Google Mock class with `MOCK_METHOD` |
-| `05_register_cmake.prompt` | ✅ | Adding files to `qt_add_library` in CMakeLists.txt |
-| `06_negative_fix_runtime_crash.prompt` | ❌ | Debugging a threading crash — no class creation |
-| `07_negative_write_qml.prompt` | ❌ | Writing a QML component — not C++ |
-| `08_negative_explain_concept.prompt` | ❌ | Conceptual question about `Q_PROPERTY` |
-| `09_create_interface_with_property.prompt` | ✅ | Interface with `Q_PROPERTY` and `signals:` on the interface itself |
-| `10_negative_write_unit_test.prompt` | ❌ | Writing a GTest — uses mocks but doesn't create a class |
-
+I suggest adding a test containing "/skills <name>" to verify that it is activable and  the system detects the trigger. 
 ---
 
 ## Output files
