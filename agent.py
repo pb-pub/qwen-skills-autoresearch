@@ -10,6 +10,7 @@ Constants:
   BUDGET_SECONDS = 3600
 """
 
+import argparse
 import json
 import os
 import shutil
@@ -60,7 +61,7 @@ def stop_dashboard(proc: subprocess.Popen) -> None:
             proc.kill()
 
 # ---------------------------------------------------------------------------
-# Constants
+# Constants (overridable via CLI args)
 # ---------------------------------------------------------------------------
 MAX_EPOCHS = 10
 PATIENCE = 3
@@ -158,18 +159,26 @@ def run_qwen_mutation(prompt: str, timeout: int = 180) -> None:
     qwen_bin = shutil.which("qwen") or "qwen"
     cmd = [qwen_bin, "--yolo", "--output-format", "stream-json", prompt]
     try:
-        subprocess.run(
+        result = subprocess.run(
             cmd,
             cwd=str(ROOT),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
         )
+        combined = (result.stdout or "") + (result.stderr or "")
+        if not combined.strip():
+            print("  mutation produced no output")
     except subprocess.TimeoutExpired:
-        print("  WARNING: mutation qwen call timed out after 120s")
+        print(f"  WARNING: mutation qwen call timed out after {timeout}s")
     except FileNotFoundError:
         print(f"ERROR: '{qwen_bin}' not found.", file=sys.stderr)
         sys.exit(1)
+
+
+HINTS_FILE = ROOT / "hints.md"
 
 
 def build_mutation_prompt(
@@ -179,29 +188,27 @@ def build_mutation_prompt(
     epoch: int,
 ) -> str:
     markers_str = ", ".join(f'"{m}"' for m in all_markers) if all_markers else "(none)"
-    return f"""You are improving a Qwen Code skill file located at skill/SKILL.md.
 
-CURRENT EPOCH: {epoch}
+    hints_section = ""
+    if HINTS_FILE.exists():
+        hints_text = HINTS_FILE.read_text(encoding="utf-8").strip()
+        if hints_text:
+            hints_section = f"\nUSER HINTS (take these into account):\n{hints_text}\n"
 
-FAILURE SUMMARY FROM LAST TEST RUN:
+    return f"""Rewrite skill/SKILL.md to fix these test failures:
+
 {failure_summary}
 
-ALL QUALITY MARKERS THAT MUST APPEAR IN GENERATED CODE:
-{markers_str}
+The rewritten skill must include code templates containing all of these strings: {markers_str}
 
-CURRENT SKILL CONTENT:
----
+Current skill text:
+```
 {skill_text}
----
+```
 
-INSTRUCTIONS:
-1. Edit skill/SKILL.md to fix the failures described above.
-2. Keep the skill name (YAML frontmatter `name:` field) and overall purpose UNCHANGED.
-3. Improve the TRIGGER / DO NOT TRIGGER boundary to eliminate false positives and false negatives.
-4. Embed code templates or instructions so that all quality markers listed above appear in generated files.
-5. Do NOT change any other files.
-6. Return ONLY the updated skill/SKILL.md content written to the file — no explanations needed.
-"""
+Epoch: {epoch}
+{hints_section}
+Keep the `name:` frontmatter field unchanged. Overwrite skill/SKILL.md with the improved version."""
 
 
 # ---------------------------------------------------------------------------
@@ -209,6 +216,18 @@ INSTRUCTIONS:
 # ---------------------------------------------------------------------------
 
 def main() -> None:
+    global MAX_EPOCHS, PATIENCE, BUDGET_SECONDS
+
+    parser = argparse.ArgumentParser(description="Skill evolution loop")
+    parser.add_argument("--epochs", type=int, default=MAX_EPOCHS, help="Max epochs (default: %(default)s)")
+    parser.add_argument("--patience", type=int, default=PATIENCE, help="Stop after N non-improving epochs (default: %(default)s)")
+    parser.add_argument("--budget", type=int, default=BUDGET_SECONDS, help="Time budget in seconds (default: %(default)s)")
+    args = parser.parse_args()
+
+    MAX_EPOCHS = args.epochs
+    PATIENCE = args.patience
+    BUDGET_SECONDS = args.budget
+
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     (OUT_DIR / "backups").mkdir(exist_ok=True)
 
@@ -288,6 +307,7 @@ def _run_evolution() -> None:
 
         # --- Check if skill changed ---
         new_skill_text = SKILL_FILE.read_text(encoding="utf-8")
+        print(f"  skill changed: {new_skill_text != prev_skill_text}")
         if new_skill_text == prev_skill_text:
             print("  Skill unchanged — skipping evaluation.")
             patience_counter += 1

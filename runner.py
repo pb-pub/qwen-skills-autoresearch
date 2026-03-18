@@ -107,9 +107,11 @@ def run_qwen(prompt: str, cwd: Path, timeout: int = 180) -> tuple[str, bool]:
             cwd=str(cwd),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
         )
-        return result.stdout + result.stderr, False
+        return (result.stdout or "") + (result.stderr or ""), False
     except subprocess.TimeoutExpired as exc:
         partial = ""
         if exc.stdout:
