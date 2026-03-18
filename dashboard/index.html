@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Skill Evolution Dashboard</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: system-ui, sans-serif; background: #0f1117; color: #e2e8f0; padding: 1rem; }
+  h1 { font-size: 1.4rem; font-weight: 700; margin-bottom: 1rem; color: #fff; }
+  h2 { font-size: 1rem; font-weight: 600; margin-bottom: .5rem; color: #94a3b8; text-transform: uppercase; letter-spacing: .05em; }
+
+  /* Header bar */
+  #header { display: flex; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.5rem; }
+  .stat-card { background: #1e2535; border-radius: 8px; padding: .75rem 1.25rem; min-width: 130px; }
+  .stat-card .label { font-size: .7rem; color: #64748b; text-transform: uppercase; letter-spacing: .06em; }
+  .stat-card .value { font-size: 1.5rem; font-weight: 700; margin-top: .15rem; }
+  .badge { display: inline-block; padding: .25rem .75rem; border-radius: 999px; font-size: .8rem; font-weight: 600; }
+  .badge-running  { background: #15803d; color: #bbf7d0; }
+  .badge-done     { background: #1d4ed8; color: #bfdbfe; }
+  .badge-stopped  { background: #b45309; color: #fde68a; }
+  .badge-idle     { background: #374151; color: #9ca3af; }
+
+  /* Layout grid */
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: 1rem; }
+  @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
+  .panel { background: #1e2535; border-radius: 8px; padding: 1rem; }
+
+  /* SVG chart */
+  #chart-svg { width: 100%; height: 180px; }
+  .chart-line { fill: none; stroke: #38bdf8; stroke-width: 2; }
+  .chart-dot  { fill: #38bdf8; }
+  .chart-axis { stroke: #334155; }
+  .chart-label { fill: #64748b; font-size: 10px; }
+  .chart-zero { fill: #475569; font-size: 10px; }
+
+  /* Test results table */
+  table { width: 100%; border-collapse: collapse; font-size: .8rem; }
+  th { text-align: left; padding: .4rem .6rem; background: #0f1117; color: #64748b; font-weight: 600; border-bottom: 1px solid #334155; }
+  td { padding: .4rem .6rem; border-bottom: 1px solid #1e2535; vertical-align: top; }
+  tr:hover td { background: #1a2234; }
+  .pass  { color: #4ade80; font-weight: 700; }
+  .fail  { color: #f87171; font-weight: 700; }
+  .warn  { color: #fbbf24; }
+  .mono  { font-family: monospace; font-size: .75rem; }
+  .truncate { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* Skill pre */
+  #skill-content { background: #0f1117; border-radius: 6px; padding: .75rem; max-height: 320px; overflow-y: auto; font-family: monospace; font-size: .78rem; white-space: pre-wrap; word-break: break-word; color: #cbd5e1; line-height: 1.5; }
+
+  /* Progress bar */
+  .progress-bar-wrap { background: #334155; border-radius: 999px; height: 6px; margin-top: .4rem; }
+  .progress-bar      { background: #38bdf8; border-radius: 999px; height: 6px; transition: width .4s; }
+
+  .muted { color: #64748b; font-size: .75rem; }
+</style>
+</head>
+<body>
+<h1>Skill Evolution Dashboard</h1>
+
+<!-- Header stats -->
+<div id="header">
+  <div class="stat-card">
+    <div class="label">Status</div>
+    <div class="value" id="status-badge"><span class="badge badge-idle">IDLE</span></div>
+  </div>
+  <div class="stat-card">
+    <div class="label">Epoch</div>
+    <div class="value" id="epoch-val">—</div>
+  </div>
+  <div class="stat-card">
+    <div class="label">Best Score</div>
+    <div class="value" id="best-score-val">—</div>
+  </div>
+  <div class="stat-card">
+    <div class="label">Pass Rate</div>
+    <div class="value" id="pass-rate-val">—</div>
+  </div>
+  <div class="stat-card">
+    <div class="label">Avg Quality</div>
+    <div class="value" id="avg-quality-val">—</div>
+  </div>
+  <div class="stat-card">
+    <div class="label">Patience</div>
+    <div class="value" id="patience-val">—</div>
+    <div class="progress-bar-wrap"><div class="progress-bar" id="patience-bar" style="width:0%"></div></div>
+  </div>
+  <div class="stat-card">
+    <div class="label">Elapsed</div>
+    <div class="value" id="elapsed-val">—</div>
+    <div class="progress-bar-wrap"><div class="progress-bar" id="budget-bar" style="width:0%"></div></div>
+  </div>
+</div>
+
+<div class="grid2">
+  <!-- Score chart -->
+  <div class="panel">
+    <h2>Combined Score per Epoch</h2>
+    <svg id="chart-svg" viewBox="0 0 500 180" preserveAspectRatio="none"></svg>
+  </div>
+
+  <!-- Current skill -->
+  <div class="panel">
+    <h2>Current Skill (skill/SKILL.md)</h2>
+    <div id="skill-content">Loading…</div>
+  </div>
+</div>
+
+<!-- Test results -->
+<div class="panel">
+  <h2>Test Results (last run)</h2>
+  <div style="overflow-x:auto;">
+    <table id="results-table">
+      <thead>
+        <tr>
+          <th>Test</th>
+          <th>Prompt</th>
+          <th>Expected</th>
+          <th>Detected</th>
+          <th>Pass</th>
+          <th>Quality</th>
+          <th>Missing Markers</th>
+          <th>Timeout</th>
+        </tr>
+      </thead>
+      <tbody id="results-body">
+        <tr><td colspan="8" class="muted">No data yet…</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+// ----------------------------------------------------------------
+// Polling
+// ----------------------------------------------------------------
+const POLL_MS = 2000;
+
+function fmt(n, digits = 3) {
+  if (n == null || n === '') return '—';
+  return Number(n).toFixed(digits);
+}
+
+function fmtPct(n) {
+  if (n == null || n === '') return '—';
+  return (Number(n) * 100).toFixed(1) + '%';
+}
+
+function fmtElapsed(s) {
+  if (s == null) return '—';
+  const m = Math.floor(s / 60);
+  const sec = Math.floor(s % 60);
+  return m > 0 ? `${m}m ${sec}s` : `${sec}s`;
+}
+
+// ---- Status ----
+async function pollStatus() {
+  try {
+    const r = await fetch('/api/status');
+    const d = await r.json();
+
+    // Badge
+    let badgeClass = 'badge-idle', badgeText = 'IDLE';
+    if (d.running) {
+      badgeClass = 'badge-running'; badgeText = 'RUNNING';
+    } else if (d.last_action && d.last_action.startsWith('done:')) {
+      const reason = d.last_action.split(':')[1] || '';
+      if (reason === 'patience') { badgeClass = 'badge-stopped'; badgeText = 'STOPPED (patience)'; }
+      else if (reason === 'budget')  { badgeClass = 'badge-stopped'; badgeText = 'STOPPED (budget)'; }
+      else if (reason === 'perfect') { badgeClass = 'badge-done';    badgeText = 'DONE (perfect)'; }
+      else                           { badgeClass = 'badge-done';    badgeText = 'DONE'; }
+    }
+
+    document.getElementById('status-badge').innerHTML = `<span class="badge ${badgeClass}">${badgeText}</span>`;
+    document.getElementById('epoch-val').textContent = d.epoch != null ? `${d.epoch} / ${d.max_epochs}` : '—';
+    document.getElementById('best-score-val').textContent = fmt(d.best_score);
+    document.getElementById('pass-rate-val').textContent = fmtPct(d.pass_rate);
+    document.getElementById('avg-quality-val').textContent = d.avg_quality != null ? fmtPct(d.avg_quality) : '—';
+
+    const p = d.patience ?? 0, mp = d.max_patience ?? 3;
+    document.getElementById('patience-val').textContent = `${p} / ${mp}`;
+    document.getElementById('patience-bar').style.width = `${Math.min(100, (p / mp) * 100)}%`;
+
+    const el = d.elapsed_seconds ?? 0, budget = d.budget_seconds ?? 600;
+    document.getElementById('elapsed-val').textContent = fmtElapsed(el);
+    document.getElementById('budget-bar').style.width = `${Math.min(100, (el / budget) * 100)}%`;
+  } catch (_) {}
+}
+
+// ---- Evolution chart ----
+async function pollEvolution() {
+  try {
+    const r = await fetch('/api/evolution');
+    const data = await r.json();
+    if (!Array.isArray(data) || data.length === 0) return;
+    drawChart(data);
+  } catch (_) {}
+}
+
+function drawChart(data) {
+  const svg = document.getElementById('chart-svg');
+  svg.innerHTML = '';
+
+  const W = 500, H = 180, PAD = { top: 15, right: 15, bottom: 30, left: 40 };
+  const iW = W - PAD.left - PAD.right;
+  const iH = H - PAD.top - PAD.bottom;
+
+  const scores = data.map(d => d.combined ?? 0);
+  const maxY = Math.max(1, ...scores);
+  const minY = 0;
+
+  function xScale(i) { return PAD.left + (data.length > 1 ? i / (data.length - 1) : 0) * iW; }
+  function yScale(v) { return PAD.top + iH - ((v - minY) / (maxY - minY || 1)) * iH; }
+
+  // Axes
+  function line(x1,y1,x2,y2,cls='chart-axis') {
+    const el = document.createElementNS('http://www.w3.org/2000/svg','line');
+    el.setAttribute('x1',x1); el.setAttribute('y1',y1);
+    el.setAttribute('x2',x2); el.setAttribute('y2',y2);
+    el.setAttribute('class',cls);
+    svg.appendChild(el);
+  }
+  function text(x,y,str,cls='chart-label') {
+    const el = document.createElementNS('http://www.w3.org/2000/svg','text');
+    el.setAttribute('x',x); el.setAttribute('y',y);
+    el.setAttribute('class',cls);
+    el.textContent = str;
+    svg.appendChild(el);
+  }
+
+  line(PAD.left, PAD.top, PAD.left, PAD.top+iH);
+  line(PAD.left, PAD.top+iH, PAD.left+iW, PAD.top+iH);
+
+  // Y grid lines at 0, 0.5, 1
+  [0, 0.5, 1].forEach(v => {
+    const y = yScale(v);
+    line(PAD.left, y, PAD.left+iW, y);
+    text(PAD.left - 5, y + 3, v.toFixed(1), 'chart-label');
+  });
+
+  // X labels (epochs)
+  data.forEach((d, i) => {
+    if (i % Math.ceil(data.length / 8) === 0 || i === data.length - 1) {
+      text(xScale(i) - 4, PAD.top + iH + 18, String(d.epoch), 'chart-label');
+    }
+  });
+  text(PAD.left + iW / 2 - 20, H - 2, 'Epoch', 'chart-label');
+
+  // Polyline
+  const points = data.map((d, i) => `${xScale(i)},${yScale(d.combined ?? 0)}`).join(' ');
+  const poly = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+  poly.setAttribute('points', points);
+  poly.setAttribute('class', 'chart-line');
+  svg.appendChild(poly);
+
+  // Dots + action colour
+  const actionColor = { improved: '#4ade80', reverted: '#f87171', unchanged: '#fbbf24', baseline: '#38bdf8' };
+  data.forEach((d, i) => {
+    const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    circle.setAttribute('cx', xScale(i));
+    circle.setAttribute('cy', yScale(d.combined ?? 0));
+    circle.setAttribute('r', 4);
+    circle.setAttribute('fill', actionColor[d.action] || '#38bdf8');
+    svg.appendChild(circle);
+  });
+}
+
+// ---- Latest test results ----
+async function pollLatest() {
+  try {
+    const r = await fetch('/api/latest');
+    const d = await r.json();
+    const results = d.results || [];
+    const tbody = document.getElementById('results-body');
+    if (results.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="8" class="muted">No data yet…</td></tr>';
+      return;
+    }
+    tbody.innerHTML = results.map(row => {
+      const passCell = row.passed
+        ? '<span class="pass">PASS</span>'
+        : '<span class="fail">FAIL</span>';
+      const expCell  = row.expected_trigger ? '<span class="pass">YES</span>' : '<span class="fail">NO</span>';
+      const detCell  = row.trigger_detected ? '<span class="pass">YES</span>' : '<span class="fail">NO</span>';
+      const toCell   = row.timed_out ? '<span class="warn">YES</span>' : 'no';
+      const qCell    = row.quality_score != null ? fmtPct(row.quality_score) : '<span class="muted">n/a</span>';
+      const missing  = (row.quality_markers_missing || []).map(m => `<code>${escHtml(m)}</code>`).join(' ');
+      return `<tr>
+        <td class="mono">${escHtml(row.test)}</td>
+        <td><div class="truncate" title="${escHtml(row.prompt)}">${escHtml(row.prompt)}</div></td>
+        <td>${expCell}</td>
+        <td>${detCell}</td>
+        <td>${passCell}</td>
+        <td>${qCell}</td>
+        <td style="max-width:200px;word-break:break-all">${missing || '<span class="muted">—</span>'}</td>
+        <td>${toCell}</td>
+      </tr>`;
+    }).join('');
+  } catch (_) {}
+}
+
+// ---- Skill content ----
+async function pollSkill() {
+  try {
+    const r = await fetch('/api/skill');
+    const d = await r.json();
+    document.getElementById('skill-content').textContent = d.content || '(empty)';
+  } catch (_) {}
+}
+
+function escHtml(s) {
+  return String(s)
+    .replace(/&/g,'&amp;')
+    .replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;');
+}
+
+// ---- Start polling ----
+function pollAll() {
+  pollStatus();
+  pollEvolution();
+  pollLatest();
+  pollSkill();
+}
+
+pollAll();
+setInterval(pollStatus,   POLL_MS);
+setInterval(pollEvolution, POLL_MS);
+setInterval(pollLatest,   POLL_MS);
+setInterval(pollSkill,    POLL_MS * 3);  // skill changes less often
+</script>
+</body>
+</html>

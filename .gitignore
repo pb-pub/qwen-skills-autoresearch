@@ -1,3 +1,35 @@
+# Qwen Code
 .qwen*
 qwen-test*
 
+# Runtime output (out/debug/ contains raw qwen stdout per test)
+out/
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+env/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Editor / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# 
+project/
+skill/
+tests/
+
+
+*local.json
